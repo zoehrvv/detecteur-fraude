@@ -54,7 +54,11 @@ python generer_donnees.py
 
 ## Résultats sur les données de test
 
-Les 4 types de fraude cachés dans les données sont tous détectés, et le client sans fraude obtient un score de 0.
+Sur les 163 transactions de test, le détecteur lève 9 alertes et retrouve les 4 types de fraude cachés, pour 7 005 € de transactions signalées. Aucune transaction normale ne déclenche d'alerte, et le client sans fraude obtient un score de 0.
+
+## Ce que ce projet m'a appris
+
+Traduire des schémas de fraude connus en règles vérifiables, choisir des seuils en arbitrant entre fausses alertes et fraudes manquées, structurer un programme Python lisible, et présenter des résultats chiffrés de façon claire pour une personne qui doit décider quels dossiers vérifier en priorité.
 
 ## Pistes d'amélioration
 
