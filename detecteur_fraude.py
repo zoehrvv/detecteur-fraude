@@ -10,6 +10,7 @@ calcule un score de risque par client et produit un rapport HTML.
 import csv
 import html
 from datetime import datetime
+from itertools import groupby
 from statistics import mean, stdev
 
 # ---------------------------------------------------------------
@@ -71,7 +72,8 @@ def regrouper_par_client(transactions):
 
 # ---------------------------------------------------------------
 # 3. LES RÈGLES DE DÉTECTION
-#    Chaque règle renvoie une liste d'alertes : (transaction, type, explication)
+#    Chaque règle renvoie une liste d'alertes :
+#    (première transaction, type, explication, toutes les transactions concernées)
 # ---------------------------------------------------------------
 def regle_montant_anormal(liste):
     """Règle 1 : un montant très au-dessus des habitudes du client."""
@@ -81,19 +83,29 @@ def regle_montant_anormal(liste):
     for t in liste:
         if t["montant"] > moyenne + FACTEUR_MONTANT * ecart:
             alertes.append((t, "Montant anormal",
-                            f"{euro(t['montant'])} alors que la moyenne du client est de {euro(moyenne)}"))
+                            f"{euro(t['montant'])} alors que la moyenne du client est de {euro(moyenne)}", [t]))
     return alertes
 
 
 def regle_rafale(liste):
     """Règle 2 : beaucoup de transactions en très peu de temps."""
-    for i in range(len(liste) - RAFALE_NB + 1):
-        debut, fin = liste[i], liste[i + RAFALE_NB - 1]
-        minutes = (fin["date"] - debut["date"]).total_seconds() / 60
-        if minutes <= RAFALE_MINUTES:
-            return [(debut, "Rafale",
-                     f"{RAFALE_NB} transactions en {minutes:.0f} minutes chez {debut['commercant']}")]
-    return []
+    alertes = []
+    i = 0
+    while i < len(liste):
+        debut = liste[i]
+        # Toutes les transactions des 10 minutes qui suivent (la liste est triée par date)
+        rafale = [t for t in liste[i:]
+                  if (t["date"] - debut["date"]).total_seconds() / 60 <= RAFALE_MINUTES]
+        if len(rafale) >= RAFALE_NB:
+            duree = (rafale[-1]["date"] - debut["date"]).total_seconds() / 60
+            total = sum(t["montant"] for t in rafale)
+            alertes.append((debut, "Rafale",
+                            f"{len(rafale)} transactions en {duree:.0f} minutes chez {debut['commercant']} "
+                            f"(total {euro(total)})", rafale))
+            i += len(rafale)  # on reprend après la rafale, pour ne pas la signaler deux fois
+        else:
+            i += 1
+    return alertes
 
 
 def regle_fractionnement(liste):
@@ -108,7 +120,7 @@ def regle_fractionnement(liste):
             total = sum(t["montant"] for t in ts)
             alertes.append((ts[0], "Fractionnement",
                             f"{len(ts)} opérations juste sous {SEUIL_DECLARATION} € "
-                            f"le {jour:%d/%m/%Y} (total {euro(total)})"))
+                            f"le {jour:%d/%m/%Y} (total {euro(total)})", ts))
     return alertes
 
 
@@ -119,13 +131,13 @@ def regle_voyage_impossible(liste):
         minutes = (apres["date"] - avant["date"]).total_seconds() / 60
         if avant["pays"] != apres["pays"] and minutes < VOYAGE_MINUTES:
             alertes.append((apres, "Voyage impossible",
-                            f"{avant['pays']} puis {apres['pays']} en {minutes:.0f} minutes"))
+                            f"{avant['pays']} puis {apres['pays']} en {minutes:.0f} minutes", [apres]))
     return alertes
 
 
 def regle_achat_nuit(liste):
     """Règle 5 : un achat en pleine nuit."""
-    return [(t, "Achat de nuit", f"achat de {euro(t['montant'])} à {t['date']:%H:%M}")
+    return [(t, "Achat de nuit", f"achat de {euro(t['montant'])} à {t['date']:%H:%M}", [t])
             for t in liste if NUIT_DEBUT <= t["date"].hour <= NUIT_FIN]
 
 
@@ -138,7 +150,7 @@ def regle_nouveau_commercant(liste):
         if t["commercant"] not in deja_vus and t["montant"] > NOUVEAU_FACTEUR * moyenne:
             alertes.append((t, "Nouveau commerçant",
                             f"première transaction chez {t['commercant']}, "
-                            f"pour {euro(t['montant'])}"))
+                            f"pour {euro(t['montant'])}", [t]))
         deja_vus.add(t["commercant"])
     return alertes
 
@@ -169,7 +181,7 @@ def analyser(transactions):
         alertes = []
         for regle in REGLES:
             alertes.extend(regle(liste))
-        score = min(100, sum(POIDS[type_] for _, type_, _ in alertes))
+        score = min(100, sum(POIDS[type_] for _, type_, _, _ in alertes))
         resultats.append({
             "id": client_id,
             "nom": liste[0]["client_nom"],
@@ -199,7 +211,7 @@ def afficher_rapport(transactions, resultats):
         print(f"  {r['nom']:<15} {r['score']:>3}/100  {r['niveau']}")
     print()
     for r in resultats:
-        for t, type_, explication in r["alertes"]:
+        for t, type_, explication, _ in r["alertes"]:
             print(f"[ALERTE] {t['date']:%d/%m/%Y %H:%M} | {r['nom']} ({r['id']})")
             print(f"         {type_} : {explication}\n")
 
@@ -207,100 +219,184 @@ def afficher_rapport(transactions, resultats):
 # ---------------------------------------------------------------
 # 6. RAPPORT HTML
 # ---------------------------------------------------------------
-COULEURS = {"Élevé": "#c0392b", "Moyen": "#e67e22", "Faible": "#f1c40f", "Aucun": "#27ae60"}
+def pluriel(n, singulier, forme_pluriel):
+    """Accorde un mot avec un nombre : 1 alerte, 9 alertes"""
+    return f"{n} {singulier if n < 2 else forme_pluriel}"
+
+
+STYLE = """
+  :root { --encre:#1a1a1a; --gris:#5c5c5c; --filet:#d4d4d4; --alerte:#8f1d1d; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:64px 32px; background:#fff; color:var(--encre);
+         font:16px/1.5 Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+         font-variant-numeric:lining-nums tabular-nums; }
+  .page { max-width:960px; margin:auto; }
+  h1 { margin:0; font-size:36px; line-height:1.15; font-weight:400; letter-spacing:-.01em; text-wrap:balance; }
+  h2 { margin:56px 0 12px; font-size:21px; line-height:1.3; font-weight:400; }
+  .periode { margin:8px 0 0; color:var(--gris); }
+  .synthese { margin:32px 0 0; padding-top:24px; border-top:2px solid var(--encre);
+              font-size:20px; line-height:1.55; }
+
+  .tableau { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { padding:9px 20px 9px 0; text-align:left; vertical-align:baseline; }
+  .fin { padding-right:0; }
+  thead th { border-top:1px solid var(--encre); border-bottom:1px solid var(--encre);
+             font-size:14px; font-weight:400; color:var(--gris); white-space:nowrap; }
+  tbody th { font-weight:400; white-space:nowrap; }
+  .nombre { text-align:right; white-space:nowrap; }
+  .date, .regle { white-space:nowrap; }
+  .discret { color:var(--gris); }
+  .eleve { color:var(--alerte); font-weight:700; }
+
+  .clients tbody tr { border-bottom:1px solid var(--filet); }
+  .clients tbody tr:last-child { border-bottom-color:var(--encre); }
+
+  /* Échelle de 0 à 100 : les deux repères marquent les seuils Moyen (25) et Élevé (50) */
+  .echelle { position:relative; display:block; width:160px; height:9px; border-bottom:1px solid #a3a3a3; }
+  .echelle::before, .echelle::after { content:""; position:absolute; bottom:0; width:1px; height:9px; background:#a3a3a3; }
+  .echelle::before { left:25%; }
+  .echelle::after { left:50%; }
+  .echelle span { position:absolute; left:0; bottom:-2px; height:3px; background:var(--encre); }
+
+  .alertes tbody { border-bottom:1px solid var(--filet); }
+  .alertes tbody:last-child { border-bottom-color:var(--encre); }
+  .alertes tbody td { padding-top:3px; padding-bottom:3px; }
+  .alertes tbody tr:last-child td, .alertes tbody td[rowspan] { padding-bottom:16px; }
+  .alertes .client th { padding-top:16px; padding-bottom:4px; font-weight:700; }
+
+  footer { margin-top:32px; max-width:46em; font-size:14px; color:var(--gris); }
+  footer p { margin:0 0 4px; }
+
+  @media (max-width:720px) {
+    body { padding:32px 20px; }
+    h1 { font-size:29px; }
+    .synthese { font-size:18px; }
+    .clients table { min-width:720px; }
+    .alertes table { min-width:760px; }
+  }
+  @media print {
+    @page { margin:18mm 16mm; }
+    body { padding:0; font-size:10.5pt; }
+    table { font-size:9.5pt; }
+    .synthese { font-size:13pt; }
+    .tableau { overflow:visible; }
+    .clients table, .alertes table { min-width:0; }
+    .echelle { width:110px; }
+    .echelle span, .echelle::before, .echelle::after { print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+    h2 { break-after:avoid; }
+    tr, .alertes tbody { break-inside:avoid; }
+  }
+"""
+
+
+def montant_concerne(alertes):
+    """Total des transactions concernées par des alertes, chacune comptée une seule fois."""
+    uniques = {t["id"]: t["montant"] for *_, concernees in alertes for t in concernees}
+    return sum(uniques.values())
 
 
 def generer_html(transactions, resultats, chemin):
     e = html.escape
     nb_alertes = sum(len(r["alertes"]) for r in resultats)
     nb_eleve = sum(1 for r in resultats if r["niveau"] == "Élevé")
-    suspectes = {t["id"]: t["montant"] for r in resultats for t, _, _ in r["alertes"]}
-    montant_suspect = sum(suspectes.values())  # chaque transaction comptée une seule fois
+    montant_suspect = montant_concerne([a for r in resultats for a in r["alertes"]])
     debut = min(t["date"] for t in transactions)
     fin = max(t["date"] for t in transactions)
 
+    # Tableau 1 : une ligne par client, du plus risqué au moins risqué
     lignes_clients = ""
     for r in resultats:
-        c = COULEURS[r["niveau"]]
+        classe = ' class="eleve"' if r["niveau"] == "Élevé" else ""
         lignes_clients += f"""
         <tr>
-          <td><strong>{e(r['nom'])}</strong><br><span class="muted">{e(r['id'])}</span></td>
-          <td>{r['nb_transactions']}</td>
-          <td>{euro(r['total'])}</td>
-          <td>{len(r['alertes'])}</td>
-          <td><div class="barre"><div style="width:{r['score']}%;background:{c}"></div></div>{r['score']}/100</td>
-          <td><span class="badge" style="background:{c}">{r['niveau']}</span></td>
+          <th scope="row">{e(r['nom'])} <span class="discret">{e(r['id'])}</span></th>
+          <td class="nombre">{r['nb_transactions']}</td>
+          <td class="nombre">{euro(r['total'])}</td>
+          <td class="nombre">{len(r['alertes'])}</td>
+          <td class="nombre">{r['score']}</td>
+          <td><span class="echelle" aria-hidden="true"><span style="width:{r['score']}%"></span></span></td>
+          <td{classe}>{r['niveau']}</td>
         </tr>"""
 
-    lignes_alertes = ""
-    toutes = sorted(((t, ty, ex, r) for r in resultats for t, ty, ex in r["alertes"]),
-                    key=lambda a: a[0]["date"])
-    for t, type_, explication, r in toutes:
-        lignes_alertes += f"""
+    # Tableau 2 : les alertes regroupées par client. Quand une transaction déclenche
+    # plusieurs règles, sa date et son montant ne sont écrits qu'une fois (rowspan).
+    groupes_alertes = ""
+    for r in resultats:
+        if not r["alertes"]:
+            continue
+        groupes_alertes += f"""
+      <tbody>
+        <tr class="client"><th colspan="5" scope="rowgroup">{e(r['nom'])}</th></tr>"""
+        for _, groupe in groupby(r["alertes"], key=lambda a: a[0]["id"]):
+            groupe = list(groupe)
+            for i, (t, type_, explication, _) in enumerate(groupe):
+                date = montant = ""
+                if i == 0:
+                    hauteur = f' rowspan="{len(groupe)}"'
+                    date = f'<td class="date"{hauteur}>{t["date"]:%d/%m/%Y %H:%M}</td>'
+                    montant = f'<td class="nombre fin"{hauteur}>{euro(montant_concerne(groupe))}</td>'
+                groupes_alertes += f"""
         <tr>
-          <td>{t['date']:%d/%m/%Y %H:%M}</td>
-          <td>{e(r['nom'])}</td>
-          <td><span class="type">{e(type_)}</span></td>
-          <td>{e(explication)}</td>
-          <td>{euro(t['montant'])}</td>
+          {date}
+          <td class="regle">{e(type_)}</td>
+          <td>{e(explication[0].upper() + explication[1:])}</td>
+          <td class="nombre">+{POIDS[type_]}</td>
+          {montant}
         </tr>"""
+        groupes_alertes += """
+      </tbody>"""
 
     page = f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rapport de détection de fraude</title>
-<style>
-  body {{ font-family: Segoe UI, Arial, sans-serif; background:#f4f6fa; color:#1f2937; margin:0; padding:32px; }}
-  .page {{ max-width:1050px; margin:auto; }}
-  h1 {{ margin:0; color:#1e3a8a; }}
-  h2 {{ color:#1e3a8a; margin-top:36px; }}
-  .muted {{ color:#6b7280; font-size:13px; }}
-  .cartes {{ display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-top:24px; }}
-  .carte {{ background:white; border-radius:10px; padding:18px; box-shadow:0 1px 3px rgba(0,0,0,.08); }}
-  .carte .val {{ font-size:28px; font-weight:700; color:#1e3a8a; }}
-  table {{ width:100%; border-collapse:collapse; background:white; border-radius:10px; overflow:hidden;
-           box-shadow:0 1px 3px rgba(0,0,0,.08); }}
-  th {{ background:#1e3a8a; color:white; text-align:left; padding:10px 12px; font-size:13px; }}
-  td {{ padding:10px 12px; border-bottom:1px solid #eef0f4; font-size:14px; vertical-align:middle; }}
-  .badge {{ color:white; padding:3px 10px; border-radius:12px; font-size:12px; font-weight:600; }}
-  .type {{ background:#eef2ff; color:#1e3a8a; padding:3px 8px; border-radius:6px; font-size:12px; font-weight:600; }}
-  .barre {{ display:inline-block; width:90px; height:8px; background:#eef0f4; border-radius:4px;
-            margin-right:8px; vertical-align:middle; overflow:hidden; }}
-  .barre div {{ height:100%; }}
-  footer {{ margin-top:32px; }}
-</style>
+<style>{STYLE}</style>
 </head>
 <body>
-<div class="page">
+<main class="page">
   <h1>Rapport de détection de fraude</h1>
-  <div class="muted">Période analysée : du {debut:%d/%m/%Y} au {fin:%d/%m/%Y} · Généré le {datetime.now():%d/%m/%Y à %H:%M}</div>
+  <p class="periode">Période analysée : du {debut:%d/%m/%Y} au {fin:%d/%m/%Y}. Généré le {datetime.now():%d/%m/%Y à %H:%M}.</p>
 
-  <div class="cartes">
-    <div class="carte"><div class="muted">Transactions analysées</div><div class="val">{len(transactions)}</div></div>
-    <div class="carte"><div class="muted">Alertes</div><div class="val">{nb_alertes}</div></div>
-    <div class="carte"><div class="muted">Clients à risque élevé</div><div class="val">{nb_eleve}</div></div>
-    <div class="carte"><div class="muted">Montant des transactions signalées</div><div class="val">{euro(montant_suspect, 0)}</div></div>
-  </div>
+  <p class="synthese">
+    {pluriel(len(transactions), "transaction analysée", "transactions analysées")},
+    {pluriel(nb_alertes, "alerte", "alertes")}.
+    {pluriel(nb_eleve, "client", "clients")} sur {len(resultats)}
+    {"présente" if nb_eleve < 2 else "présentent"} un risque élevé.<br>
+    Montant des transactions signalées : {euro(montant_suspect, 0).replace(" ", "&nbsp;")}.
+  </p>
 
   <h2>Score de risque par client</h2>
-  <table>
-    <tr><th>Client</th><th>Transactions</th><th>Total dépensé</th><th>Alertes</th><th>Score</th><th>Niveau</th></tr>
-    {lignes_clients}
-  </table>
+  <div class="tableau clients" tabindex="0" role="region" aria-label="Score de risque par client">
+    <table>
+      <thead>
+        <tr><th scope="col">Client</th><th scope="col" class="nombre">Transactions</th>
+            <th scope="col" class="nombre">Total dépensé</th><th scope="col" class="nombre">Alertes</th>
+            <th scope="col" class="nombre">Score</th><th scope="col">Sur 100</th><th scope="col">Niveau</th></tr>
+      </thead>
+      <tbody>{lignes_clients}
+      </tbody>
+    </table>
+  </div>
 
   <h2>Détail des alertes</h2>
-  <table>
-    <tr><th>Date</th><th>Client</th><th>Règle</th><th>Explication</th><th>Montant</th></tr>
-    {lignes_alertes}
-  </table>
+  <div class="tableau alertes" tabindex="0" role="region" aria-label="Détail des alertes">
+    <table>
+      <thead>
+        <tr><th scope="col">Date</th><th scope="col">Règle</th><th scope="col">Explication</th>
+            <th scope="col" class="nombre">Points</th><th scope="col" class="nombre fin">Montant</th></tr>
+      </thead>{groupes_alertes}
+    </table>
+  </div>
 
-  <footer class="muted">
-    Score : chaque alerte ajoute des points selon sa gravité (plafond 100).
-    Faible : 1 à 24 · Moyen : 25 à 49 · Élevé : 50 et plus.<br>
-    Données fictives, générées pour la démonstration.
+  <footer>
+    <p>Le score d'un client est la somme des points de ses alertes, plafonnée à 100.
+    Faible : 1 à 24. Moyen : 25 à 49. Élevé : 50 et plus.</p>
+    <p>Données fictives, générées pour la démonstration.</p>
   </footer>
-</div>
+</main>
 </body>
 </html>"""
     with open(chemin, "w", encoding="utf-8") as f:

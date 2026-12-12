@@ -2,160 +2,234 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rapport de détection de fraude</title>
 <style>
-  body { font-family: Segoe UI, Arial, sans-serif; background:#f4f6fa; color:#1f2937; margin:0; padding:32px; }
-  .page { max-width:1050px; margin:auto; }
-  h1 { margin:0; color:#1e3a8a; }
-  h2 { color:#1e3a8a; margin-top:36px; }
-  .muted { color:#6b7280; font-size:13px; }
-  .cartes { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-top:24px; }
-  .carte { background:white; border-radius:10px; padding:18px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
-  .carte .val { font-size:28px; font-weight:700; color:#1e3a8a; }
-  table { width:100%; border-collapse:collapse; background:white; border-radius:10px; overflow:hidden;
-           box-shadow:0 1px 3px rgba(0,0,0,.08); }
-  th { background:#1e3a8a; color:white; text-align:left; padding:10px 12px; font-size:13px; }
-  td { padding:10px 12px; border-bottom:1px solid #eef0f4; font-size:14px; vertical-align:middle; }
-  .badge { color:white; padding:3px 10px; border-radius:12px; font-size:12px; font-weight:600; }
-  .type { background:#eef2ff; color:#1e3a8a; padding:3px 8px; border-radius:6px; font-size:12px; font-weight:600; }
-  .barre { display:inline-block; width:90px; height:8px; background:#eef0f4; border-radius:4px;
-            margin-right:8px; vertical-align:middle; overflow:hidden; }
-  .barre div { height:100%; }
-  footer { margin-top:32px; }
+  :root { --encre:#1a1a1a; --gris:#5c5c5c; --filet:#d4d4d4; --alerte:#8f1d1d; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:64px 32px; background:#fff; color:var(--encre);
+         font:16px/1.5 Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+         font-variant-numeric:lining-nums tabular-nums; }
+  .page { max-width:960px; margin:auto; }
+  h1 { margin:0; font-size:36px; line-height:1.15; font-weight:400; letter-spacing:-.01em; text-wrap:balance; }
+  h2 { margin:56px 0 12px; font-size:21px; line-height:1.3; font-weight:400; }
+  .periode { margin:8px 0 0; color:var(--gris); }
+  .synthese { margin:32px 0 0; padding-top:24px; border-top:2px solid var(--encre);
+              font-size:20px; line-height:1.55; }
+
+  .tableau { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { padding:9px 20px 9px 0; text-align:left; vertical-align:baseline; }
+  .fin { padding-right:0; }
+  thead th { border-top:1px solid var(--encre); border-bottom:1px solid var(--encre);
+             font-size:14px; font-weight:400; color:var(--gris); white-space:nowrap; }
+  tbody th { font-weight:400; white-space:nowrap; }
+  .nombre { text-align:right; white-space:nowrap; }
+  .date, .regle { white-space:nowrap; }
+  .discret { color:var(--gris); }
+  .eleve { color:var(--alerte); font-weight:700; }
+
+  .clients tbody tr { border-bottom:1px solid var(--filet); }
+  .clients tbody tr:last-child { border-bottom-color:var(--encre); }
+
+  /* Échelle de 0 à 100 : les deux repères marquent les seuils Moyen (25) et Élevé (50) */
+  .echelle { position:relative; display:block; width:160px; height:9px; border-bottom:1px solid #a3a3a3; }
+  .echelle::before, .echelle::after { content:""; position:absolute; bottom:0; width:1px; height:9px; background:#a3a3a3; }
+  .echelle::before { left:25%; }
+  .echelle::after { left:50%; }
+  .echelle span { position:absolute; left:0; bottom:-2px; height:3px; background:var(--encre); }
+
+  .alertes tbody { border-bottom:1px solid var(--filet); }
+  .alertes tbody:last-child { border-bottom-color:var(--encre); }
+  .alertes tbody td { padding-top:3px; padding-bottom:3px; }
+  .alertes tbody tr:last-child td, .alertes tbody td[rowspan] { padding-bottom:16px; }
+  .alertes .client th { padding-top:16px; padding-bottom:4px; font-weight:700; }
+
+  footer { margin-top:32px; max-width:46em; font-size:14px; color:var(--gris); }
+  footer p { margin:0 0 4px; }
+
+  @media (max-width:720px) {
+    body { padding:32px 20px; }
+    h1 { font-size:29px; }
+    .synthese { font-size:18px; }
+    .clients table { min-width:720px; }
+    .alertes table { min-width:760px; }
+  }
+  @media print {
+    @page { margin:18mm 16mm; }
+    body { padding:0; font-size:10.5pt; }
+    table { font-size:9.5pt; }
+    .synthese { font-size:13pt; }
+    .tableau { overflow:visible; }
+    .clients table, .alertes table { min-width:0; }
+    .echelle { width:110px; }
+    .echelle span, .echelle::before, .echelle::after { print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+    h2 { break-after:avoid; }
+    tr, .alertes tbody { break-inside:avoid; }
+  }
 </style>
 </head>
 <body>
-<div class="page">
+<main class="page">
   <h1>Rapport de détection de fraude</h1>
-  <div class="muted">Période analysée : du 01/11/2026 au 30/11/2026 · Généré le 12/12/2026 à 11:18</div>
+  <p class="periode">Période analysée : du 01/11/2026 au 30/11/2026. Généré le 12/12/2026 à 11:54.</p>
 
-  <div class="cartes">
-    <div class="carte"><div class="muted">Transactions analysées</div><div class="val">163</div></div>
-    <div class="carte"><div class="muted">Alertes</div><div class="val">9</div></div>
-    <div class="carte"><div class="muted">Clients à risque élevé</div><div class="val">3</div></div>
-    <div class="carte"><div class="muted">Montant des transactions signalées</div><div class="val">3 810 €</div></div>
-  </div>
+  <p class="synthese">
+    163 transactions analysées,
+    9 alertes.
+    3 clients sur 5
+    présentent un risque élevé.<br>
+    Montant des transactions signalées : 7&nbsp;005&nbsp;€.
+  </p>
 
   <h2>Score de risque par client</h2>
-  <table>
-    <tr><th>Client</th><th>Transactions</th><th>Total dépensé</th><th>Alertes</th><th>Score</th><th>Niveau</th></tr>
-    
+  <div class="tableau clients" tabindex="0" role="region" aria-label="Score de risque par client">
+    <table>
+      <thead>
+        <tr><th scope="col">Client</th><th scope="col" class="nombre">Transactions</th>
+            <th scope="col" class="nombre">Total dépensé</th><th scope="col" class="nombre">Alertes</th>
+            <th scope="col" class="nombre">Score</th><th scope="col">Sur 100</th><th scope="col">Niveau</th></tr>
+      </thead>
+      <tbody>
         <tr>
-          <td><strong>Alice Martin</strong><br><span class="muted">C001</span></td>
-          <td>32</td>
-          <td>2 056,31 €</td>
-          <td>3</td>
-          <td><div class="barre"><div style="width:85%;background:#c0392b"></div></div>85/100</td>
-          <td><span class="badge" style="background:#c0392b">Élevé</span></td>
+          <th scope="row">Alice Martin <span class="discret">C001</span></th>
+          <td class="nombre">32</td>
+          <td class="nombre">2 056,31 €</td>
+          <td class="nombre">3</td>
+          <td class="nombre">85</td>
+          <td><span class="echelle" aria-hidden="true"><span style="width:85%"></span></span></td>
+          <td class="eleve">Élevé</td>
         </tr>
         <tr>
-          <td><strong>Emma Petit</strong><br><span class="muted">C005</span></td>
-          <td>34</td>
-          <td>7 823,26 €</td>
-          <td>2</td>
-          <td><div class="barre"><div style="width:55%;background:#c0392b"></div></div>55/100</td>
-          <td><span class="badge" style="background:#c0392b">Élevé</span></td>
+          <th scope="row">Emma Petit <span class="discret">C005</span></th>
+          <td class="nombre">34</td>
+          <td class="nombre">7 823,26 €</td>
+          <td class="nombre">2</td>
+          <td class="nombre">55</td>
+          <td><span class="echelle" aria-hidden="true"><span style="width:55%"></span></span></td>
+          <td class="eleve">Élevé</td>
         </tr>
         <tr>
-          <td><strong>Karim Benali</strong><br><span class="muted">C002</span></td>
-          <td>31</td>
-          <td>3 850,96 €</td>
-          <td>3</td>
-          <td><div class="barre"><div style="width:55%;background:#c0392b"></div></div>55/100</td>
-          <td><span class="badge" style="background:#c0392b">Élevé</span></td>
+          <th scope="row">Karim Benali <span class="discret">C002</span></th>
+          <td class="nombre">31</td>
+          <td class="nombre">3 850,96 €</td>
+          <td class="nombre">3</td>
+          <td class="nombre">55</td>
+          <td><span class="echelle" aria-hidden="true"><span style="width:55%"></span></span></td>
+          <td class="eleve">Élevé</td>
         </tr>
         <tr>
-          <td><strong>Lucas Moreau</strong><br><span class="muted">C004</span></td>
-          <td>36</td>
-          <td>1 411,06 €</td>
-          <td>1</td>
-          <td><div class="barre"><div style="width:35%;background:#e67e22"></div></div>35/100</td>
-          <td><span class="badge" style="background:#e67e22">Moyen</span></td>
+          <th scope="row">Lucas Moreau <span class="discret">C004</span></th>
+          <td class="nombre">36</td>
+          <td class="nombre">1 411,06 €</td>
+          <td class="nombre">1</td>
+          <td class="nombre">35</td>
+          <td><span class="echelle" aria-hidden="true"><span style="width:35%"></span></span></td>
+          <td>Moyen</td>
         </tr>
         <tr>
-          <td><strong>Sophie Leroy</strong><br><span class="muted">C003</span></td>
-          <td>30</td>
-          <td>2 402,20 €</td>
-          <td>0</td>
-          <td><div class="barre"><div style="width:0%;background:#27ae60"></div></div>0/100</td>
-          <td><span class="badge" style="background:#27ae60">Aucun</span></td>
+          <th scope="row">Sophie Leroy <span class="discret">C003</span></th>
+          <td class="nombre">30</td>
+          <td class="nombre">2 402,20 €</td>
+          <td class="nombre">0</td>
+          <td class="nombre">0</td>
+          <td><span class="echelle" aria-hidden="true"><span style="width:0%"></span></span></td>
+          <td>Aucun</td>
         </tr>
-  </table>
+      </tbody>
+    </table>
+  </div>
 
   <h2>Détail des alertes</h2>
-  <table>
-    <tr><th>Date</th><th>Client</th><th>Règle</th><th>Explication</th><th>Montant</th></tr>
-    
+  <div class="tableau alertes" tabindex="0" role="region" aria-label="Détail des alertes">
+    <table>
+      <thead>
+        <tr><th scope="col">Date</th><th scope="col">Règle</th><th scope="col">Explication</th>
+            <th scope="col" class="nombre">Points</th><th scope="col" class="nombre fin">Montant</th></tr>
+      </thead>
+      <tbody>
+        <tr class="client"><th colspan="5" scope="rowgroup">Alice Martin</th></tr>
         <tr>
-          <td>09/11/2026 14:40</td>
-          <td>Alice Martin</td>
-          <td><span class="type">Montant anormal</span></td>
+          <td class="date" rowspan="3">09/11/2026 14:40</td>
+          <td class="regle">Montant anormal</td>
           <td>320,00 € alors que la moyenne du client est de 64,26 €</td>
-          <td>320,00 €</td>
+          <td class="nombre">+30</td>
+          <td class="nombre fin" rowspan="3">320,00 €</td>
         </tr>
         <tr>
-          <td>09/11/2026 14:40</td>
-          <td>Alice Martin</td>
-          <td><span class="type">Voyage impossible</span></td>
+          
+          <td class="regle">Voyage impossible</td>
           <td>FR puis BR en 35 minutes</td>
-          <td>320,00 €</td>
+          <td class="nombre">+40</td>
+          
         </tr>
         <tr>
-          <td>09/11/2026 14:40</td>
-          <td>Alice Martin</td>
-          <td><span class="type">Nouveau commerçant</span></td>
-          <td>première transaction chez Electronics Store, pour 320,00 €</td>
-          <td>320,00 €</td>
+          
+          <td class="regle">Nouveau commerçant</td>
+          <td>Première transaction chez Electronics Store, pour 320,00 €</td>
+          <td class="nombre">+15</td>
+          
         </tr>
+      </tbody>
+      <tbody>
+        <tr class="client"><th colspan="5" scope="rowgroup">Emma Petit</th></tr>
         <tr>
-          <td>14/11/2026 03:12</td>
-          <td>Karim Benali</td>
-          <td><span class="type">Montant anormal</span></td>
-          <td>2 450,00 € alors que la moyenne du client est de 124,22 €</td>
-          <td>2 450,00 €</td>
-        </tr>
-        <tr>
-          <td>14/11/2026 03:12</td>
-          <td>Karim Benali</td>
-          <td><span class="type">Achat de nuit</span></td>
-          <td>achat de 2 450,00 € à 03:12</td>
-          <td>2 450,00 €</td>
-        </tr>
-        <tr>
-          <td>14/11/2026 03:12</td>
-          <td>Karim Benali</td>
-          <td><span class="type">Nouveau commerçant</span></td>
-          <td>première transaction chez Boutique Luxe en ligne, pour 2 450,00 €</td>
-          <td>2 450,00 €</td>
-        </tr>
-        <tr>
-          <td>20/11/2026 22:00</td>
-          <td>Lucas Moreau</td>
-          <td><span class="type">Rafale</span></td>
-          <td>5 transactions en 4 minutes chez Cartes cadeaux Express</td>
-          <td>49,99 €</td>
-        </tr>
-        <tr>
-          <td>25/11/2026 10:00</td>
-          <td>Emma Petit</td>
-          <td><span class="type">Fractionnement</span></td>
+          <td class="date" rowspan="2">25/11/2026 10:00</td>
+          <td class="regle">Fractionnement</td>
           <td>4 opérations juste sous 1000 € le 25/11/2026 (total 3 935,00 €)</td>
-          <td>990,00 €</td>
+          <td class="nombre">+40</td>
+          <td class="nombre fin" rowspan="2">3 935,00 €</td>
         </tr>
         <tr>
-          <td>25/11/2026 10:00</td>
-          <td>Emma Petit</td>
-          <td><span class="type">Nouveau commerçant</span></td>
-          <td>première transaction chez Virement externe, pour 990,00 €</td>
-          <td>990,00 €</td>
+          
+          <td class="regle">Nouveau commerçant</td>
+          <td>Première transaction chez Virement externe, pour 990,00 €</td>
+          <td class="nombre">+15</td>
+          
         </tr>
-  </table>
+      </tbody>
+      <tbody>
+        <tr class="client"><th colspan="5" scope="rowgroup">Karim Benali</th></tr>
+        <tr>
+          <td class="date" rowspan="3">14/11/2026 03:12</td>
+          <td class="regle">Montant anormal</td>
+          <td>2 450,00 € alors que la moyenne du client est de 124,22 €</td>
+          <td class="nombre">+30</td>
+          <td class="nombre fin" rowspan="3">2 450,00 €</td>
+        </tr>
+        <tr>
+          
+          <td class="regle">Achat de nuit</td>
+          <td>Achat de 2 450,00 € à 03:12</td>
+          <td class="nombre">+10</td>
+          
+        </tr>
+        <tr>
+          
+          <td class="regle">Nouveau commerçant</td>
+          <td>Première transaction chez Boutique Luxe en ligne, pour 2 450,00 €</td>
+          <td class="nombre">+15</td>
+          
+        </tr>
+      </tbody>
+      <tbody>
+        <tr class="client"><th colspan="5" scope="rowgroup">Lucas Moreau</th></tr>
+        <tr>
+          <td class="date" rowspan="1">20/11/2026 22:00</td>
+          <td class="regle">Rafale</td>
+          <td>6 transactions en 5 minutes chez Cartes cadeaux Express (total 299,94 €)</td>
+          <td class="nombre">+35</td>
+          <td class="nombre fin" rowspan="1">299,94 €</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 
-  <footer class="muted">
-    Score : chaque alerte ajoute des points selon sa gravité (plafond 100).
-    Faible : 1 à 24 · Moyen : 25 à 49 · Élevé : 50 et plus.<br>
-    Données fictives, générées pour la démonstration.
+  <footer>
+    <p>Le score d'un client est la somme des points de ses alertes, plafonnée à 100.
+    Faible : 1 à 24. Moyen : 25 à 49. Élevé : 50 et plus.</p>
+    <p>Données fictives, générées pour la démonstration.</p>
   </footer>
-</div>
+</main>
 </body>
 </html>
